@@ -1,0 +1,36 @@
+bash <<'GG_XMAS'
+set -e
+cd /var/www/glamgalore
+grep -q "HERO_SLIDES" src/app/page.tsx || { echo "STOP: homepage page.tsx is not the expected version"; exit 1; }
+BK="/var/www/glamgalore-backup-xmas-$(date +%F-%H%M%S)"
+mkdir -p "$BK"
+cp src/app/page.tsx src/app/globals.css "$BK/"
+echo "Backup saved to $BK"
+curl -sfL -o /tmp/christmas-banner.zip "https://github.com/customercareglamgalore-ai/glamgalore/raw/main/christmas-banner.zip" || { echo "STOP: christmas-banner.zip is not in the GitHub repo yet"; exit 1; }
+python3 - <<'GG_PY'
+import re, sys, zipfile
+z = zipfile.ZipFile('/tmp/christmas-banner.zip')
+for n in ('christmas-nye-desktop.webp', 'christmas-nye-mobile.webp'):
+    open('public/hero/' + n, 'wb').write(z.read(n))
+p = 'src/app/page.tsx'
+s = open(p, encoding='utf-8').read()
+new = """const HERO_SLIDES: HeroSlide[] = [
+  {
+    href: '/collections/party-edit',
+    desktopSrc: '/hero/christmas-nye-desktop.webp',
+    mobileSrc: '/hero/christmas-nye-mobile.webp',
+    alt: 'Christmas-NYE Collection launch sale - Shop now',
+    variant: 'christmas',
+  },
+];"""
+s, count = re.subn(r"const HERO_SLIDES: HeroSlide\[\] = \[.*?\n\];", lambda m: new, s, count=1, flags=re.S)
+if count != 1:
+    print('STOP: could not find the banner list'); sys.exit(1)
+open(p, 'w', encoding='utf-8').write(s)
+c = 'src/app/globals.css'
+if 'hero-slide--christmas' not in open(c, encoding='utf-8').read():
+    open(c, 'a', encoding='utf-8').write("\n/* Christmas-NYE banner */\n.hero-slide--christmas { aspect-ratio: 16 / 9; }\n@media (max-width: 1024px) {\n  .hero-slide--christmas { aspect-ratio: 9 / 16; }\n}\n")
+print('Banner updated')
+GG_PY
+npm run build && pm2 restart glamgalore && echo "DONE - Christmas banner is live"
+GG_XMAS
