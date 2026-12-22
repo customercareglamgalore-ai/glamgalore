@@ -1,0 +1,111 @@
+bash <<'GG_BANDAGE_GOLD'
+set -e
+cd /var/www/glamgalore
+
+command -v python3 >/dev/null || { echo "STOP: python3 is not installed on this server"; exit 1; }
+
+# 1) Download bandage-dress-gold-images.zip from GitHub, unpack it, check the photos are real PNGs
+rm -rf public/products/bandage-dress-gold
+mkdir -p public/products/bandage-dress-gold
+curl -sL -o /tmp/bandage-dress-gold-images.zip "https://github.com/customercareglamgalore-ai/glamgalore/raw/main/bandage-dress-gold-images.zip"
+python3 - <<'GG_EOF_UNZIP'
+import os
+import sys
+import zipfile
+
+try:
+    z = zipfile.ZipFile('/tmp/bandage-dress-gold-images.zip')
+except Exception:
+    print('STOP: bandage-dress-gold-images.zip did not download - is it in the GitHub repo?')
+    sys.exit(1)
+names = sorted(n for n in z.namelist() if n.lower().endswith('.png'))
+if len(names) != 4:
+    print('STOP: expected 4 PNG photos in the zip, found ' + str(len(names)))
+    sys.exit(1)
+for n in names:
+    data = z.read(n)
+    if data[1:4] != b'PNG' or len(data) < 50000:
+        print('STOP: ' + n + ' is not a valid photo')
+        sys.exit(1)
+    open('public/products/bandage-dress-gold/' + os.path.basename(n), 'wb').write(data)
+print('BANDAGE GOLD images OK: ' + str(len(names)) + ' photos unpacked')
+GG_EOF_UNZIP
+
+# 2) Create the product (skips if it already exists)
+cat > scripts/create-bandage-gold.js <<'GG_EOF_JS'
+// One-off: creates BANDAGE DRESS Gold (Rs 5,499). Images must already be in
+// public/products/bandage-dress-gold/bandage-dress-gold-1..4.png. Safe to re-run:
+// if the handle already exists it does nothing. DRY_RUN=1 creates then deletes.
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+
+const HANDLE = 'bandage-dress-gold';
+const DESCRIPTION =
+  'Revive the iconic bandage era with THE GOLD BANDAGE DRESS. Liquid metallic gold foil, a sculpting fit and updated stretch tech that snatches curves with comfort, finished with a sweetheart neckline and an easy back zip. Made for birthdays, brunches-turned-nights and every entrance in between.';
+const FEATURES = [
+  'Material: Knitted fabric',
+  'Metallic gold foil finish',
+  'Sweetheart V-neckline with wide straps',
+  'Contouring panels',
+  'Bodycon fit',
+  'Concealed back zip',
+];
+const IMAGES = [1, 2, 3, 4].map((n) => `/products/${HANDLE}/${HANDLE}-${n}.png`);
+const COLOR = 'Gold';
+// CJ variant SKUs (Bronzing Color). CJ lists XS-XL.
+const SIZES = {
+  XS: 'CJYD381486801AZ',
+  S: 'CJYD381486802BY',
+  M: 'CJYD381486803CX',
+  L: 'CJYD381486804DW',
+  XL: 'CJYD381486805EV',
+};
+
+async function main() {
+  const dry = process.env.DRY_RUN === '1';
+  if (await prisma.product.findUnique({ where: { handle: HANDLE } })) {
+    console.log('SKIP create (already exists):', HANDLE);
+    return;
+  }
+  const product = await prisma.product.create({
+    data: {
+      handle: HANDLE,
+      title: 'BANDAGE DRESS Gold',
+      descriptionHtml: '<p>' + DESCRIPTION + '</p>',
+      description: DESCRIPTION,
+      features: FEATURES,
+      seoTitle: 'GOLD BANDAGE DRESS | Glam Galore',
+      seoDescription: DESCRIPTION,
+      type: 'Dress',
+      price: 5499,
+      status: 'active',
+      isDropshipped: true,
+      collections: ['mini-dresses', 'bodycon-dresses', 'party-edit'],
+      images: { create: IMAGES.map((url, i) => ({ url, position: i })) },
+      variants: {
+        create: Object.entries(SIZES).map(([size, sku]) => ({
+          optionName: 'Color',
+          optionValue: COLOR,
+          option2Name: 'Size',
+          option2Value: size,
+          imageUrl: IMAGES[0],
+          sku,
+        })),
+      },
+    },
+    include: { images: true, variants: true },
+  });
+  console.log('Created ' + product.title + ' (' + product.handle + '): ' + product.images.length + ' images, ' +
+    product.variants.length + ' variants, Rs 5499');
+  if (dry) {
+    await prisma.product.delete({ where: { id: product.id } });
+    console.log('DRY_RUN: deleted the test product again');
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());
+GG_EOF_JS
+node scripts/create-bandage-gold.js
+
+echo "BANDAGE GOLD block done - the product is live now (no rebuild needed)"
+GG_BANDAGE_GOLD
