@@ -1,0 +1,45 @@
+bash <<'GG_TEDDY'
+set -e
+cd /var/www/glamgalore
+curl -sfL -o /tmp/teddy-bee.zip "https://github.com/customercareglamgalore-ai/glamgalore/raw/main/teddy-bee-images.zip" || { echo "STOP: zip did not download - is it in the GitHub repo?"; exit 1; }
+mkdir -p public/products/teddy-bee
+python3 - <<'GG_EOF_UNZIP'
+import sys, zipfile
+z = zipfile.ZipFile('/tmp/teddy-bee.zip')
+names = ['teddy-bee-v2-%d.png' % i for i in (1, 2)]
+if sorted(z.namelist()) != names:
+    sys.exit('STOP: the zip does not contain the 2 expected photos')
+for n in names:
+    open('public/products/teddy-bee/' + n, 'wb').write(z.read(n))
+print('TEDDY BEE images OK: 2 photos unpacked')
+GG_EOF_UNZIP
+cat > scripts/replace-teddy-bee-images.js <<'GG_EOF_JS'
+// Replaces TEDDY BEE's first two photos (front, back); the other photos stay.
+// New filenames so no cache serves the old ones. DRY=1 prints without writing.
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+const NEW = [1, 2].map((n) => `/products/teddy-bee/teddy-bee-v2-${n}.png`);
+
+async function main() {
+  const p = await prisma.product.findUnique({
+    where: { handle: 'teddy-bee' },
+    include: { images: { orderBy: { position: 'asc' } } },
+  });
+  if (!p) return console.log('TEDDY BEE not found');
+  if (p.images.length < 2) return console.log('STOP: TEDDY BEE has fewer than 2 photos, nothing changed');
+  if (NEW.includes(p.images[0].url)) return console.log('Already replaced, nothing to do');
+  const old = p.images.slice(0, 2);
+  console.log('Replacing 2 of ' + p.images.length + ' photos' + (process.env.DRY === '1' ? ' (dry run)' : ''));
+  if (process.env.DRY === '1') return;
+  await prisma.$transaction([
+    ...old.map((img, i) => prisma.productImage.update({ where: { id: img.id }, data: { url: NEW[i] } })),
+    ...old.map((img, i) => prisma.productVariant.updateMany({ where: { productId: p.id, imageUrl: img.url }, data: { imageUrl: NEW[i] } })),
+  ]);
+  console.log('TEDDY BEE updated');
+}
+
+main().catch((e) => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());
+GG_EOF_JS
+node scripts/replace-teddy-bee-images.js
+pm2 restart glamgalore
+GG_TEDDY
