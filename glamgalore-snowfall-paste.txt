@@ -1,0 +1,92 @@
+bash <<'GG_SNOW'
+set -e
+cd /var/www/glamgalore
+PAGE='src/app/collections/[handle]/page.tsx'
+cp "$PAGE" /tmp/snow-page.bak
+cp src/app/globals.css /tmp/snow-css.bak
+cat > src/components/Snowfall.tsx <<'GG_EOF_TSX'
+// Decorative snow drifting over a page (used on the Soft Launch collection).
+// Pure CSS animation, so no client JavaScript. It ignores taps and clicks and is
+// hidden for visitors who have "reduce motion" turned on.
+const FLAKE_COUNT = 36;
+
+// Fixed pseudo-random spread: same output on every render.
+const spread = (i: number, n: number) => ((i * n) % 101) / 101;
+
+export default function Snowfall() {
+  return (
+    <div className="snowfall" aria-hidden="true">
+      {Array.from({ length: FLAKE_COUNT }, (_, i) => {
+        const isStar = i % 3 === 0;
+        const size = isStar ? 12 + spread(i, 37) * 10 : 4 + spread(i, 53) * 5;
+        const duration = 11 + spread(i, 29) * 12;
+        return (
+          <span
+            key={i}
+            // Phones show every other flake (see globals.css).
+            className={i % 2 ? 'snowflake snowflake--extra' : 'snowflake'}
+            style={{
+              left: `${((i + spread(i, 71)) / FLAKE_COUNT) * 100}%`,
+              animationDuration: `${duration}s`,
+              // Negative delay: the snow is already mid-fall when the page opens.
+              animationDelay: `${-spread(i, 43) * duration}s`,
+              opacity: 0.45 + spread(i, 61) * 0.4,
+              ['--drift' as string]: `${Math.round((spread(i, 17) - 0.5) * 120)}px`,
+            }}
+          >
+            {isStar ? (
+              <svg width={size} height={size} viewBox="-12 -12 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none">
+                {[0, 60, 120].map((deg) => (
+                  <path key={deg} transform={`rotate(${deg})`} d="M0-10V10M-3-8L0-5.5L3-8M-3 8L0 5.5L3 8" />
+                ))}
+              </svg>
+            ) : (
+              <i style={{ width: size, height: size }} />
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+GG_EOF_TSX
+grep -q 'Snowfall on the Soft Launch collection' src/app/globals.css || { echo; cat <<'GG_EOF_CSS'
+/* Snowfall on the Soft Launch collection */
+.snowfall { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 15; }
+.snowflake { position: absolute; top: -30px; color: #9dbbe0; animation: snow-fall linear infinite; will-change: transform; }
+.snowflake svg { display: block; }
+.snowflake i { display: block; border-radius: 50%; background: #b9d0ec; box-shadow: 0 0 6px #b9d0ec; }
+@keyframes snow-fall {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to { transform: translate3d(var(--drift), calc(100vh + 60px), 0) rotate(240deg); }
+}
+@media (max-width: 640px) { .snowflake--extra { display: none; } }
+@media (prefers-reduced-motion: reduce) { .snowfall { display: none; } }
+GG_EOF_CSS
+} >> src/app/globals.css
+python3 - <<'GG_EOF_PY'
+p = 'src/app/collections/[handle]/page.tsx'
+s = open(p, encoding='utf-8', newline='').read()
+if '<Snowfall />' in s:
+    print('Snow already added')
+else:
+    nl = '\r\n' if '\r\n' in s else '\n'
+    a = "import CollectionControls from '@/components/CollectionControls';"
+    b = '<main className="container">' + nl
+    if s.count(a) != 1 or s.count(b) != 1:
+        raise SystemExit('STOP: the collection page looks different than expected - nothing changed')
+    s = s.replace(a, a + nl + "import Snowfall from '@/components/Snowfall';")
+    s = s.replace(b, b + "      {handle === 'soft-launch' && <Snowfall />}" + nl)
+    open(p, 'w', encoding='utf-8', newline='').write(s)
+    print('Snow added to Soft Launch')
+GG_EOF_PY
+if npm run build; then
+  pm2 restart glamgalore
+  echo 'DONE: snow is live'
+else
+  cp /tmp/snow-page.bak "$PAGE"
+  cp /tmp/snow-css.bak src/app/globals.css
+  rm -f src/components/Snowfall.tsx
+  echo 'BUILD FAILED - changes undone, send a screenshot'
+fi
+GG_SNOW

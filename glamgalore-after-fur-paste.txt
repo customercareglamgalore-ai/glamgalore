@@ -1,0 +1,75 @@
+bash <<'GG_AFTERFUR'
+set -e
+cd /var/www/glamgalore
+curl -sfL -o /tmp/after-fur.zip "https://github.com/customercareglamgalore-ai/glamgalore/raw/main/after-fur-images.zip" || { echo "STOP: zip did not download - is it in the GitHub repo?"; exit 1; }
+mkdir -p public/products/after-fur
+python3 - <<'GG_EOF_UNZIP'
+import sys, zipfile
+z = zipfile.ZipFile('/tmp/after-fur.zip')
+names = ['after-fur-%d.png' % i for i in range(1, 5)]
+if sorted(z.namelist()) != names:
+    sys.exit('STOP: the zip does not contain the 4 expected photos')
+for n in names:
+    open('public/products/after-fur/' + n, 'wb').write(z.read(n))
+print('AFTER FUR images OK: 4 photos unpacked')
+GG_EOF_UNZIP
+cat > scripts/create-after-fur.js <<'GG_EOF_JS'
+// One-off: creates AFTER FUR (Rs 2,999) in Soft Launch. Safe to re-run: skips if it exists.
+// DRY_RUN=1 creates then deletes.
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+const HANDLE = 'after-fur';
+const DESCRIPTION =
+  'Stay a little longer in After Fur, a charcoal grey ribbed jumpsuit with a plush faux fur halter neckline and a lace-up open back.';
+const FEATURES = [
+  'Material: 95% polyester, 5% spandex',
+  'Ribbed knit with moderate stretch',
+  'Plush faux fur plunging halter neckline',
+  'Lace-up open back',
+  'Sleeveless, full-length fitted silhouette',
+];
+const IMAGES = [1, 2, 3, 4].map((n) => `/products/after-fur/after-fur-${n}.png`);
+const SIZES = { S: 'CJYD374230301AZ', M: 'CJYD374230304DW', L: 'CJYD374230307GT' };
+
+async function main() {
+  if (await prisma.product.findUnique({ where: { handle: HANDLE } })) return console.log('SKIP create (already exists):', HANDLE);
+  const product = await prisma.product.create({
+    data: {
+      handle: HANDLE,
+      title: 'AFTER FUR',
+      descriptionHtml: '<p>' + DESCRIPTION + '</p>',
+      description: DESCRIPTION,
+      features: FEATURES,
+      seoTitle: 'AFTER FUR JUMPSUIT | Glam Galore',
+      seoDescription: DESCRIPTION,
+      type: 'Jumpsuit',
+      price: 2999,
+      status: 'active',
+      isDropshipped: true,
+      collections: ['soft-launch'],
+      images: { create: IMAGES.map((url, i) => ({ url, position: i })) },
+      variants: {
+        create: Object.entries(SIZES).map(([size, sku]) => ({
+          optionName: 'Color',
+          optionValue: 'Charcoal Grey',
+          option2Name: 'Size',
+          option2Value: size,
+          imageUrl: IMAGES[0],
+          sku,
+        })),
+      },
+    },
+    include: { images: true, variants: true },
+  });
+  console.log('Created AFTER FUR: ' + product.images.length + ' images, ' + product.variants.length + ' sizes, Rs 2999, Soft Launch');
+  if (process.env.DRY_RUN === '1') {
+    await prisma.product.delete({ where: { id: product.id } });
+    console.log('DRY_RUN: deleted the test product again');
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());
+GG_EOF_JS
+node scripts/create-after-fur.js
+pm2 restart glamgalore
+GG_AFTERFUR
