@@ -1,0 +1,76 @@
+bash <<'GG_THALASSA'
+set -e
+cd /var/www/glamgalore
+curl -sfL -o /tmp/thalassa.zip "https://github.com/customercareglamgalore-ai/glamgalore/raw/main/thalassa-images.zip" || { echo "STOP: zip did not download - is it in the GitHub repo?"; exit 1; }
+mkdir -p public/products/thalassa
+python3 - <<'GG_EOF_UNZIP'
+import sys, zipfile
+z = zipfile.ZipFile('/tmp/thalassa.zip')
+names = ['thalassa-%d.png' % i for i in range(1, 6)]
+if sorted(z.namelist()) != names:
+    sys.exit('STOP: the zip does not contain the 5 expected photos')
+for n in names:
+    open('public/products/thalassa/' + n, 'wb').write(z.read(n))
+print('THALASSA images OK: 5 photos unpacked')
+GG_EOF_UNZIP
+cat > scripts/create-thalassa.js <<'GG_EOF_JS'
+// One-off: creates THALASSA (Rs 3,499) in Summer Collection + Swimwear. Skips if it exists.
+// DRY_RUN=1 creates then deletes.
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+const HANDLE = 'thalassa';
+const DESCRIPTION =
+  'Make waves in Thalassa, an aqua blue triangle bikini set layered with shimmering oversized sequins, with tie-up halter straps and side-tie bottoms.';
+const FEATURES = [
+  'Material: Polyester',
+  'Two-piece set: bikini top and bottom',
+  'Layered iridescent scale sequins',
+  'Halter tie-up triangle top',
+  'Side-tie bottoms',
+  'This item is non-returnable',
+];
+const IMAGES = [1, 2, 3, 4, 5].map((n) => `/products/thalassa/thalassa-${n}.png`);
+const SIZES = { S: 'CJCS283428704DW', M: 'CJCS283428705EV', L: 'CJCS283428706FU' };
+
+async function main() {
+  if (await prisma.product.findUnique({ where: { handle: HANDLE } })) return console.log('SKIP create (already exists):', HANDLE);
+  const product = await prisma.product.create({
+    data: {
+      handle: HANDLE,
+      title: 'THALASSA',
+      descriptionHtml: '<p>' + DESCRIPTION + '</p>',
+      description: DESCRIPTION,
+      features: FEATURES,
+      seoTitle: 'THALASSA SEQUIN BIKINI SET | Glam Galore',
+      seoDescription: DESCRIPTION,
+      type: 'Swimwear',
+      price: 3499,
+      status: 'active',
+      isDropshipped: true,
+      collections: ['spring-has-sprung', 'swimwear'],
+      images: { create: IMAGES.map((url, i) => ({ url, position: i })) },
+      variants: {
+        create: Object.entries(SIZES).map(([size, sku]) => ({
+          optionName: 'Color',
+          optionValue: 'Aqua Blue',
+          option2Name: 'Size',
+          option2Value: size,
+          imageUrl: IMAGES[0],
+          sku,
+        })),
+      },
+    },
+    include: { images: true, variants: true },
+  });
+  console.log('Created THALASSA: ' + product.images.length + ' images, ' + product.variants.length + ' sizes, Rs 3499, ' + product.collections.join(' + '));
+  if (process.env.DRY_RUN === '1') {
+    await prisma.product.delete({ where: { id: product.id } });
+    console.log('DRY_RUN: deleted the test product again');
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());
+GG_EOF_JS
+node scripts/create-thalassa.js
+pm2 restart glamgalore
+GG_THALASSA
