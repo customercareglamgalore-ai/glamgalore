@@ -1,0 +1,47 @@
+bash <<'GG_FAUVETTE'
+set -e
+cd /var/www/glamgalore
+curl -sfL -o /tmp/fauvette.zip https://github.com/customercareglamgalore-ai/glamgalore/raw/main/fauvette.zip || { echo 'STOP: fauvette.zip is not on GitHub yet'; exit 1; }
+python3 -m zipfile -e /tmp/fauvette.zip public/products/fauvette
+cat > scripts/fauvette-brown.js <<'GG_JS'
+// FAUVETTE: Black is shown as Brown (CJ SKUs unchanged), Apricot is removed,
+// and the photos are replaced with 46-49.png. Safe to re-run.
+const fs = require('fs');
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+
+async function main() {
+  const images = [46, 47, 48, 49].map((n) => `/products/fauvette/${n}.png`);
+  const missing = images.filter((u) => !fs.existsSync('public' + u));
+  if (missing.length) throw new Error('STOP: photos missing: ' + missing.join(', '));
+  const p = await prisma.product.findUnique({ where: { handle: 'fauvette' }, include: { variants: true } });
+  if (!p) throw new Error('STOP: fauvette not found');
+  const apricot = p.variants.filter((v) => v.optionValue === 'Apricot').map((v) => v.id);
+  if (await prisma.orderItem.count({ where: { variantId: { in: apricot } } }))
+    throw new Error('STOP: someone has ordered Apricot, nothing changed');
+  const text = (s) => (s || '').replace(', in jet black or soft apricot', ', in a deep brown');
+
+  await prisma.$transaction([
+    prisma.productVariant.deleteMany({ where: { id: { in: apricot } } }),
+    prisma.productVariant.updateMany({ where: { productId: p.id }, data: { optionValue: 'Brown', imageUrl: images[0] } }),
+    prisma.productImage.deleteMany({ where: { productId: p.id } }),
+    prisma.product.update({
+      where: { id: p.id },
+      data: {
+        description: text(p.description),
+        descriptionHtml: text(p.descriptionHtml),
+        seoDescription: text(p.seoDescription),
+        images: { create: images.map((url, position) => ({ url, position })) },
+      },
+    }),
+  ]);
+  const after = await prisma.productVariant.findMany({ where: { productId: p.id } });
+  console.log('FAUVETTE updated: ' + after.map((v) => v.optionValue + ' ' + v.option2Value).join(', '));
+}
+
+main().catch((e) => { console.error(e.message); process.exit(1); }).finally(() => prisma.$disconnect());
+GG_JS
+node scripts/fauvette-brown.js
+pm2 restart glamgalore
+echo DONE
+GG_FAUVETTE
